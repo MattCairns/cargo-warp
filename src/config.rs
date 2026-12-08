@@ -1,6 +1,11 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-use std::{collections::HashMap, env, fs, path::PathBuf, process::Command};
+use std::{
+    collections::HashMap,
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Host-level settings that can be applied globally or per host.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -41,6 +46,9 @@ pub struct EffectiveWarpOptions {
     pub release: bool,
 }
 
+/// File names checked in each directory when searching for a project config.
+const PROJECT_CONFIG_NAMES: [&str; 2] = ["cargo-warp.toml", ".cargo-warp.toml"];
+
 /// Returns the full path to the warp configuration file.
 pub fn config_file_path() -> Result<PathBuf> {
     let base_path = config_base_dir(
@@ -50,14 +58,34 @@ pub fn config_file_path() -> Result<PathBuf> {
     Ok(base_path.join("cargo-warp").join("config.toml"))
 }
 
-/// Loads the configuration file if it exists.
-pub fn load_config_file() -> Result<Option<WarpConfig>> {
-    let path = config_file_path()?;
+/// Loads the nearest project config, falling back to the global config.
+/// Returns the path of the file that was used alongside its contents.
+pub fn load_config() -> Result<Option<(PathBuf, WarpConfig)>> {
+    let cwd = env::current_dir().context("failed to read current directory")?;
+    let path = match find_project_config(&cwd) {
+        Some(path) => path,
+        None => config_file_path()?,
+    };
+
+    Ok(read_config_file(&path)?.map(|config| (path, config)))
+}
+
+/// Finds the nearest project config file in `start` or one of its ancestors.
+fn find_project_config(start: &Path) -> Option<PathBuf> {
+    start.ancestors().find_map(|dir| {
+        PROJECT_CONFIG_NAMES
+            .iter()
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
+    })
+}
+
+fn read_config_file(path: &Path) -> Result<Option<WarpConfig>> {
     if !path.exists() {
         return Ok(None);
     }
 
-    let content = fs::read_to_string(&path)
+    let content = fs::read_to_string(path)
         .with_context(|| format!("failed to read config file '{}'", path.display()))?;
     let config: WarpConfig = toml::from_str(&content)
         .with_context(|| format!("failed to parse '{}'", path.display()))?;
@@ -540,13 +568,15 @@ mod tests {
 
     #[test]
     fn test_merge_precedence_cli_over_host_over_defaults() {
-        let mut config = WarpConfig::default();
-        config.defaults = settings(
-            Some(false),
-            Some("default-pkg"),
-            Some("x86_64"),
-            Some(false),
-        );
+        let mut config = WarpConfig {
+            defaults: settings(
+                Some(false),
+                Some("default-pkg"),
+                Some("x86_64"),
+                Some(false),
+            ),
+            ..Default::default()
+        };
         config.hosts.insert(
             "mypc".to_string(),
             settings(Some(true), Some("host-pkg"), Some("aarch64"), Some(true)),
@@ -617,5 +647,18 @@ mod tests {
             },
         );
         assert!(!from_cli.zigbuild);
+    }
+
+    #[test]
+    fn test_find_project_config_searches_ancestors() {
+        let root = env::temp_dir().join(format!("cargo-warp-test-{}", std::process::id()));
+        let nested = root.join("crates").join("app");
+        fs::create_dir_all(&nested).expect("Expected temp dirs to be created");
+        fs::write(root.join(".cargo-warp.toml"), "").expect("Expected config to be written");
+
+        let found = find_project_config(&nested);
+        fs::remove_dir_all(&root).expect("Expected temp dirs to be removed");
+
+        assert_eq!(found, Some(root.join(".cargo-warp.toml")));
     }
 }

@@ -4,7 +4,7 @@ mod transfer;
 use build::{cargo_build, BuildType};
 use clap::{Parser, Subcommand};
 use config::{
-    init_config_file, load_config_file, resolve_warp_options, CliWarpOptions, EffectiveWarpOptions,
+    init_config_file, load_config, resolve_warp_options, CliWarpOptions, EffectiveWarpOptions,
 };
 use transfer::transfer_files;
 
@@ -90,7 +90,10 @@ fn execute(args: Cli) -> anyhow::Result<()> {
             release,
             destination,
         } => {
-            let config = load_config_file()?;
+            let config = load_config()?.map(|(path, config)| {
+                eprintln!("Using config {}", path.display());
+                config
+            });
             let resolved_options = resolve_warp_options(
                 config.as_ref(),
                 &destination,
