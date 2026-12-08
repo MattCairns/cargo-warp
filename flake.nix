@@ -44,9 +44,15 @@
                       "nightly"
                     ]
                   then
-                    pkgs.rust-bin.${version}.latest.${profile}.override { extensions = [ "rust-src" ]; }
+                    pkgs.rust-bin.${version}.latest.${profile}.override {
+                      extensions = [ "rust-src" ];
+                      targets = [ "aarch64-unknown-linux-gnu" ];
+                    }
                   else
-                    pkgs.rust-bin.stable.${version}.${profile}.override { extensions = [ "rust-src" ]; };
+                    pkgs.rust-bin.stable.${version}.${profile}.override {
+                      extensions = [ "rust-src" ];
+                      targets = [ "aarch64-unknown-linux-gnu" ];
+                    };
               in
               {
                 name = "rust-" + version + "-" + profile;
@@ -55,11 +61,13 @@
                 path = "${rust}/lib/rustlib/src/rust/library";
 
                 drvs = [
+                  pkgs.cargo-zigbuild
                   pkgs.just
                   pkgs.openssl
                   pkgs.pkg-config
                   pkgs.rust-analyzer
                   rust
+                  pkgs.zig
                 ];
               };
 

@@ -10,13 +10,19 @@ use std::{
 pub enum BuildType {
     Cargo,
     Cross,
+    Zigbuild,
 }
 
-fn build_command_args(package: Option<&str>, target: Option<&str>, release: bool) -> Vec<String> {
+fn build_command_args(
+    build_type: BuildType,
+    package: Option<&str>,
+    target: Option<&str>,
+    release: bool,
+) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "--color".to_string(),
         "always".to_string(),
-        "build".to_string(),
+        build_subcommand(build_type).to_string(),
         "--message-format=json-render-diagnostics".to_string(),
     ];
 
@@ -41,6 +47,14 @@ fn build_command_name(build_type: BuildType) -> &'static str {
     match build_type {
         BuildType::Cargo => "cargo",
         BuildType::Cross => "cross",
+        BuildType::Zigbuild => "cargo",
+    }
+}
+
+fn build_subcommand(build_type: BuildType) -> &'static str {
+    match build_type {
+        BuildType::Cargo | BuildType::Cross => "build",
+        BuildType::Zigbuild => "zigbuild",
     }
 }
 
@@ -50,7 +64,8 @@ fn executable_output_path(
     build_type: BuildType,
 ) -> Result<PathBuf> {
     match build_type {
-        BuildType::Cargo => Ok(executable.to_path_buf()),
+        // Zigbuild runs on the host, so reported paths are already host paths.
+        BuildType::Cargo | BuildType::Zigbuild => Ok(executable.to_path_buf()),
 
         BuildType::Cross => {
             let relative_path = executable
@@ -92,9 +107,10 @@ pub fn cargo_build(
     release: bool,
     build_type: BuildType,
 ) -> Result<Vec<PathBuf>> {
-    let args: Vec<String> = build_command_args(package, target, release);
+    let args: Vec<String> = build_command_args(build_type, package, target, release);
     let target_path = locate_target_folder()?;
     let build_tool = build_command_name(build_type);
+    let subcommand = build_subcommand(build_type);
 
     let mut command = Command::new(build_tool)
         .args(args)
@@ -115,7 +131,7 @@ pub fn cargo_build(
         .context("failed to get build tool's exit status")?;
 
     if !output.success() {
-        bail!("{build_tool} build failed with status: {output}");
+        bail!("{build_tool} {subcommand} failed with status: {output}");
     }
 
     Ok(files)
@@ -133,7 +149,7 @@ mod tests {
 
     #[test]
     fn test_build_command_args_without_optional_flags() {
-        let args = build_command_args(None, None, false);
+        let args = build_command_args(BuildType::Cargo, None, None, false);
 
         assert_eq!(
             args,
@@ -148,7 +164,12 @@ mod tests {
 
     #[test]
     fn test_build_command_args_with_all_optional_flags() {
-        let args = build_command_args(Some("cargo-warp"), Some("x86_64-unknown-linux-gnu"), true);
+        let args = build_command_args(
+            BuildType::Cargo,
+            Some("cargo-warp"),
+            Some("x86_64-unknown-linux-gnu"),
+            true,
+        );
 
         assert_eq!(
             args,
@@ -168,7 +189,7 @@ mod tests {
 
     #[test]
     fn test_build_command_args_with_package_only() {
-        let args = build_command_args(Some("cargo-warp"), None, false);
+        let args = build_command_args(BuildType::Cargo, Some("cargo-warp"), None, false);
 
         assert_eq!(
             args,
@@ -185,7 +206,12 @@ mod tests {
 
     #[test]
     fn test_build_command_args_with_target_and_release_only() {
-        let args = build_command_args(None, Some("x86_64-unknown-linux-gnu"), true);
+        let args = build_command_args(
+            BuildType::Cargo,
+            None,
+            Some("x86_64-unknown-linux-gnu"),
+            true,
+        );
 
         assert_eq!(
             args,
@@ -205,6 +231,47 @@ mod tests {
     fn test_build_command_name_by_type() {
         assert_eq!(build_command_name(BuildType::Cargo), "cargo");
         assert_eq!(build_command_name(BuildType::Cross), "cross");
+        assert_eq!(build_command_name(BuildType::Zigbuild), "cargo");
+    }
+
+    #[test]
+    fn test_build_command_args_for_zigbuild() {
+        let args = build_command_args(
+            BuildType::Zigbuild,
+            Some("provisioner"),
+            Some("aarch64-unknown-linux-gnu.2.31"),
+            true,
+        );
+
+        assert_eq!(
+            args,
+            vec![
+                "--color",
+                "always",
+                "zigbuild",
+                "--message-format=json-render-diagnostics",
+                "--package",
+                "provisioner",
+                "--target",
+                "aarch64-unknown-linux-gnu.2.31",
+                "--release",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_executable_output_path_for_zigbuild_build() {
+        let executable = PathBuf::from(
+            "/workspace/project/target/aarch64-unknown-linux-gnu/release/provisioner",
+        );
+        let path = executable_output_path(
+            Path::new("/workspace/project/target"),
+            &executable,
+            BuildType::Zigbuild,
+        )
+        .expect("Expected valid executable output path for zigbuild");
+
+        assert_eq!(path, executable);
     }
 
     #[test]
