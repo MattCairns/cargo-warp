@@ -8,85 +8,45 @@ self: {
 
   cfg = config.programs.cargo-warp;
 
+  tomlFormat = pkgs.formats.toml {};
+
+  boolOption = description:
+    mkOption {
+      type = types.nullOr types.bool;
+      default = null;
+      inherit description;
+    };
+
+  strOption = description:
+    mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      inherit description;
+    };
+
   hostSettingsModule = types.submodule {
+    freeformType = tomlFormat.type;
+
     options = {
-      cross = mkOption {
-        type = types.nullOr types.bool;
-        default = null;
-        description = "Whether to use cross instead of cargo for building.";
-      };
-
-      release = mkOption {
-        type = types.nullOr types.bool;
-        default = null;
-        description = "Whether to build in release mode.";
-      };
-
-      package = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        description = "Package name to build in a workspace.";
-      };
-
-      target = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        description = "Rust target triple (e.g. aarch64-unknown-linux-gnu).";
-      };
+      cross = boolOption "Whether to build with cross instead of cargo.";
+      zigbuild = boolOption "Whether to build with cargo-zigbuild instead of cargo.";
+      release = boolOption "Whether to build in release mode.";
+      package = strOption "Package name to build in a workspace.";
+      target = strOption ''
+        Rust target triple (e.g. aarch64-unknown-linux-gnu). With zigbuild, a
+        glibc suffix such as aarch64-unknown-linux-gnu.2.31 is allowed.
+      '';
     };
   };
 
-  # Remove null values from an attrset so they don't appear in the TOML.
-  filterNulls = attrs:
-    lib.filterAttrs (_: v: v != null) attrs;
+  filterNulls = lib.filterAttrs (_: v: v != null);
 
-  # Build the TOML config string from the settings attrset.
-  generateConfig = settings: let
-    defaultsSection =
-      if (filterNulls settings.defaults) != {}
-      then formatSection "defaults" (filterNulls settings.defaults)
-      else "";
+  defaults = filterNulls cfg.settings.defaults;
+  hosts = lib.filterAttrs (_: v: v != {}) (lib.mapAttrs (_: filterNulls) cfg.settings.hosts);
 
-    hostsSections = lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (
-        name: hostSettings: let
-          filtered = filterNulls hostSettings;
-        in
-          if filtered != {}
-          then formatSection "hosts.${formatKey name}" filtered
-          else ""
-      )
-      settings.hosts
-    );
-  in
-    lib.concatStringsSep "\n" (lib.filter (s: s != "") [defaultsSection hostsSections]);
-
-  formatKey = key:
-    if lib.hasInfix " " key || lib.hasInfix "*" key || lib.hasInfix "?" key || lib.hasInfix "." key
-    then "\"${key}\""
-    else key;
-
-  formatSection = name: attrs: let
-    lines = lib.mapAttrsToList (k: v: "${k} = ${formatValue v}") attrs;
-  in
-    "[${name}]\n" + lib.concatStringsSep "\n" lines + "\n";
-
-  formatValue = v:
-    if builtins.isBool v
-    then
-      (
-        if v
-        then "true"
-        else "false"
-      )
-    else if builtins.isString v
-    then "\"${v}\""
-    else builtins.toString v;
-
-  hasAnySettings =
-    (filterNulls cfg.settings.defaults)
-    != {}
-    || cfg.settings.hosts != {};
+  configAttrs =
+    lib.optionalAttrs (defaults != {}) {inherit defaults;}
+    // lib.optionalAttrs (hosts != {}) {inherit hosts;};
 in {
   options.programs.cargo-warp = {
     enable = mkEnableOption "cargo-warp, a cargo subcommand to build and transfer binaries to remote hosts";
@@ -99,6 +59,11 @@ in {
       defaults = mkOption {
         type = hostSettingsModule;
         default = {};
+        example = lib.literalExpression ''
+          {
+            release = true;
+          }
+        '';
         description = ''
           Default build settings applied to all destinations.
           These can be overridden by host-specific settings or CLI flags.
@@ -113,6 +78,10 @@ in {
             "mypc" = {
               cross = true;
               target = "aarch64-unknown-linux-gnu";
+            };
+            "dx13" = {
+              zigbuild = true;
+              target = "aarch64-unknown-linux-gnu.2.31";
             };
             "*.lab.local" = {
               release = true;
@@ -133,8 +102,8 @@ in {
   config = mkIf cfg.enable {
     home.packages = [cfg.package];
 
-    xdg.configFile."cargo-warp/config.toml" = mkIf hasAnySettings {
-      text = generateConfig cfg.settings;
+    xdg.configFile."cargo-warp/config.toml" = mkIf (configAttrs != {}) {
+      source = tomlFormat.generate "cargo-warp-config.toml" configAttrs;
     };
   };
 }

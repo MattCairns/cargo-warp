@@ -41,6 +41,10 @@ By default, cargo-warp reads `config.toml` from:
 - `$XDG_CONFIG_HOME/cargo-warp/config.toml`
 - fallback: `~/.config/cargo-warp/config.toml`
 
+A project can also have its own config, `cargo-warp.toml` or `.cargo-warp.toml`. cargo-warp looks for it in the
+current directory and each parent directory, and uses the nearest one *instead of* the global config (the two are not
+merged). cargo-warp prints the path of the config file it is using.
+
 Example config:
 
 ```toml
@@ -80,6 +84,40 @@ Host match priority:
 2. Exact resolved SSH `HostName`
 3. Wildcard destination host
 4. Wildcard resolved SSH `HostName`
+
+## Nix
+
+The flake provides a package (`packages.<system>.default`) and a Home Manager
+module that installs `cargo-warp` and generates `~/.config/cargo-warp/config.toml`:
+
+```nix
+{
+  inputs.cargo-warp.url = "github:MattCairns/cargo-warp";
+
+  # In your Home Manager configuration:
+  imports = [ inputs.cargo-warp.homeManagerModules.default ];
+
+  programs.cargo-warp = {
+    enable = true;
+    settings = {
+      defaults.release = true;
+      hosts = {
+        mypc = {
+          cross = true;
+          target = "aarch64-unknown-linux-gnu";
+        };
+        dx13 = {
+          zigbuild = true;
+          target = "aarch64-unknown-linux-gnu.2.31";
+        };
+        "*.lab.local".release = true;
+      };
+    };
+  };
+}
+```
+
+Run without installing: `nix run github:MattCairns/cargo-warp -- warp --help`.
 
 ## Examples
 Building and sending the project to a remote PC called `mypc` using the `aarch64-unknown-linux-gnu` target:
