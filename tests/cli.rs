@@ -21,3 +21,14 @@ fn test_invalid_subcommand_fails() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
 }
+
+#[test]
+fn test_warp_help_lists_zigbuild() {
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-warp"))
+        .args(["warp", "--help"])
+        .output()
+        .expect("Expected warp --help execution to succeed");
+
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("--zigbuild"));
+}

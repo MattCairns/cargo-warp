@@ -6,6 +6,7 @@ use std::{collections::HashMap, env, fs, path::PathBuf, process::Command};
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct HostSettings {
     pub cross: Option<bool>,
+    pub zigbuild: Option<bool>,
     pub package: Option<String>,
     pub target: Option<String>,
     pub release: Option<bool>,
@@ -24,6 +25,7 @@ pub struct WarpConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CliWarpOptions {
     pub cross: Option<bool>,
+    pub zigbuild: Option<bool>,
     pub package: Option<String>,
     pub target: Option<String>,
     pub release: Option<bool>,
@@ -33,6 +35,7 @@ pub struct CliWarpOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffectiveWarpOptions {
     pub cross: bool,
+    pub zigbuild: bool,
     pub package: Option<String>,
     pub target: Option<String>,
     pub release: bool,
@@ -105,12 +108,18 @@ fn starter_config() -> &'static str {
     r#"[defaults]
 # release = true
 # cross = false
+# zigbuild = false
 # package = "my-bin"
 # target = "aarch64-unknown-linux-gnu"
 
 [hosts.mypc]
 cross = true
 target = "aarch64-unknown-linux-gnu"
+
+[hosts.dx13]
+zigbuild = true
+# The ".2.31" suffix caps the glibc version the binary requires.
+target = "aarch64-unknown-linux-gnu.2.31"
 
 [hosts."*.lab.local"]
 release = true
@@ -197,6 +206,11 @@ fn resolve_warp_options_for_hosts(
             .cross
             .or_else(|| host.and_then(|settings| settings.cross))
             .or_else(|| global.and_then(|settings| settings.cross))
+            .unwrap_or(false),
+        zigbuild: cli
+            .zigbuild
+            .or_else(|| host.and_then(|settings| settings.zigbuild))
+            .or_else(|| global.and_then(|settings| settings.zigbuild))
             .unwrap_or(false),
         package: cli
             .package
@@ -392,6 +406,7 @@ mod tests {
             package: package.map(|value| value.to_string()),
             target: target.map(|value| value.to_string()),
             release,
+            ..Default::default()
         }
     }
 
@@ -539,6 +554,7 @@ mod tests {
 
         let cli = CliWarpOptions {
             cross: Some(false),
+            zigbuild: None,
             package: None,
             target: Some("armv7".to_string()),
             release: None,
@@ -550,10 +566,56 @@ mod tests {
             resolved,
             EffectiveWarpOptions {
                 cross: false,
+                zigbuild: false,
                 package: Some("host-pkg".to_string()),
                 target: Some("armv7".to_string()),
                 release: true,
             }
         );
+    }
+
+    #[test]
+    fn test_merge_zigbuild_precedence() {
+        let mut config = WarpConfig::default();
+        config.defaults.zigbuild = Some(false);
+        config.hosts.insert(
+            "dx13".to_string(),
+            HostSettings {
+                zigbuild: Some(true),
+                target: Some("aarch64-unknown-linux-gnu.2.31".to_string()),
+                ..Default::default()
+            },
+        );
+
+        let from_host = resolve_warp_options_for_hosts(
+            Some(&config),
+            Some("dx13"),
+            None,
+            CliWarpOptions::default(),
+        );
+        assert!(from_host.zigbuild);
+        assert_eq!(
+            from_host.target,
+            Some("aarch64-unknown-linux-gnu.2.31".to_string())
+        );
+
+        let from_defaults = resolve_warp_options_for_hosts(
+            Some(&config),
+            Some("other"),
+            None,
+            CliWarpOptions::default(),
+        );
+        assert!(!from_defaults.zigbuild);
+
+        let from_cli = resolve_warp_options_for_hosts(
+            Some(&config),
+            Some("dx13"),
+            None,
+            CliWarpOptions {
+                zigbuild: Some(false),
+                ..Default::default()
+            },
+        );
+        assert!(!from_cli.zigbuild);
     }
 }

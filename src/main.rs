@@ -3,7 +3,9 @@ mod config;
 mod transfer;
 use build::{cargo_build, BuildType};
 use clap::{Parser, Subcommand};
-use config::{init_config_file, load_config_file, resolve_warp_options, CliWarpOptions};
+use config::{
+    init_config_file, load_config_file, resolve_warp_options, CliWarpOptions, EffectiveWarpOptions,
+};
 use transfer::transfer_files;
 
 #[derive(Debug, Parser)]
@@ -26,6 +28,15 @@ enum Commands {
             require_equals = true
         )]
         cross: Option<bool>,
+
+        #[arg(
+            short,
+            long,
+            default_missing_value = "true",
+            num_args = 0..=1,
+            require_equals = true
+        )]
+        zigbuild: Option<bool>,
 
         #[arg(short, long)]
         package: Option<String>,
@@ -73,6 +84,7 @@ fn execute(args: Cli) -> anyhow::Result<()> {
     match args.command {
         Commands::Warp {
             cross,
+            zigbuild,
             package,
             target,
             release,
@@ -84,20 +96,18 @@ fn execute(args: Cli) -> anyhow::Result<()> {
                 &destination,
                 CliWarpOptions {
                     cross,
+                    zigbuild,
                     package,
                     target,
                     release,
                 },
             );
+            let build_type = select_build_type(&resolved_options)?;
             let files = cargo_build(
                 resolved_options.package.as_deref(),
                 resolved_options.target.as_deref(),
                 resolved_options.release,
-                if resolved_options.cross {
-                    BuildType::Cross
-                } else {
-                    BuildType::Cargo
-                },
+                build_type,
             )?;
             transfer_files(files, &destination)?;
         }
@@ -107,6 +117,18 @@ fn execute(args: Cli) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Picks the build tool; refuses to guess when both cross and zigbuild are enabled.
+fn select_build_type(options: &EffectiveWarpOptions) -> anyhow::Result<BuildType> {
+    match (options.cross, options.zigbuild) {
+        (true, true) => anyhow::bail!(
+            "both cross and zigbuild are enabled; pass --cross=false or --zigbuild=false"
+        ),
+        (true, false) => Ok(BuildType::Cross),
+        (false, true) => Ok(BuildType::Zigbuild),
+        (false, false) => Ok(BuildType::Cargo),
+    }
 }
 
 #[cfg(test)]
@@ -121,12 +143,14 @@ mod tests {
         match cli.command {
             Commands::Warp {
                 cross,
+                zigbuild,
                 package,
                 target,
                 release,
                 destination,
             } => {
                 assert_eq!(cross, None);
+                assert_eq!(zigbuild, None);
                 assert_eq!(package, None);
                 assert_eq!(target, None);
                 assert_eq!(release, None);
@@ -154,12 +178,14 @@ mod tests {
         match cli.command {
             Commands::Warp {
                 cross,
+                zigbuild,
                 package,
                 target,
                 release,
                 destination,
             } => {
                 assert_eq!(cross, Some(true));
+                assert_eq!(zigbuild, None);
                 assert_eq!(package, Some("cargo-warp".to_string()));
                 assert_eq!(target, Some("aarch64-unknown-linux-gnu".to_string()));
                 assert_eq!(release, Some(true));
@@ -175,18 +201,90 @@ mod tests {
             "cargo-warp",
             "warp",
             "--cross=false",
+            "--zigbuild=false",
             "--release=false",
             "user@host:/tmp/bin",
         ])
         .expect("Expected valid warp command with explicit boolean flags");
 
         match cli.command {
-            Commands::Warp { cross, release, .. } => {
+            Commands::Warp {
+                cross,
+                zigbuild,
+                release,
+                ..
+            } => {
                 assert_eq!(cross, Some(false));
+                assert_eq!(zigbuild, Some(false));
                 assert_eq!(release, Some(false));
             }
             _ => panic!("Expected warp command"),
         }
+    }
+
+    #[test]
+    fn test_parse_warp_with_zigbuild_flag() {
+        for flag in ["--zigbuild", "-z"] {
+            let cli = Cli::try_parse_from([
+                "cargo-warp",
+                "warp",
+                flag,
+                "-t",
+                "aarch64-unknown-linux-gnu.2.31",
+                "user@host:/tmp/bin",
+            ])
+            .expect("Expected valid warp command with zigbuild flag");
+
+            match cli.command {
+                Commands::Warp {
+                    cross,
+                    zigbuild,
+                    target,
+                    ..
+                } => {
+                    assert_eq!(cross, None);
+                    assert_eq!(zigbuild, Some(true));
+                    assert_eq!(target, Some("aarch64-unknown-linux-gnu.2.31".to_string()));
+                }
+                _ => panic!("Expected warp command"),
+            }
+        }
+    }
+
+    fn options(cross: bool, zigbuild: bool) -> EffectiveWarpOptions {
+        EffectiveWarpOptions {
+            cross,
+            zigbuild,
+            package: None,
+            target: None,
+            release: false,
+        }
+    }
+
+    #[test]
+    fn test_select_build_type_by_options() {
+        assert_eq!(
+            select_build_type(&options(false, false)).expect("Expected cargo"),
+            BuildType::Cargo
+        );
+        assert_eq!(
+            select_build_type(&options(true, false)).expect("Expected cross"),
+            BuildType::Cross
+        );
+        assert_eq!(
+            select_build_type(&options(false, true)).expect("Expected zigbuild"),
+            BuildType::Zigbuild
+        );
+    }
+
+    #[test]
+    fn test_select_build_type_rejects_cross_and_zigbuild() {
+        let message = select_build_type(&options(true, true))
+            .expect_err("Expected conflict error")
+            .to_string();
+
+        assert!(message.contains("--cross=false"));
+        assert!(message.contains("--zigbuild=false"));
     }
 
     #[test]

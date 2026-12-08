@@ -2,7 +2,7 @@
 
 ## Overview
 
-The tool allows users to build Rust projects and transfer built files to a specified destination using rsync. It supports both standard Cargo builds and cross-compilation using the `cross` tool.
+The tool allows users to build Rust projects and transfer built files to a specified destination using rsync. It supports standard Cargo builds and cross-compilation using either the `cross` tool or [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild).
 
 ## Usage
 ```bash
@@ -15,13 +15,18 @@ Arguments:
 
 Options:
   -c, --cross[=<CROSS>]
+  -z, --zigbuild[=<ZIGBUILD>]
   -p, --package <PACKAGE>
   -t, --target <TARGET>
   -r, --release[=<RELEASE>]
   -h, --help               Print help
 ```
 
-`--cross` and `--release` can be passed as a flag (`--cross`) or with an explicit value (`--cross=false`).
+`--cross`, `--zigbuild` and `--release` can be passed as a flag (`--cross`) or with an explicit value (`--cross=false`).
+
+`--zigbuild` builds with `cargo zigbuild` instead of `cargo build`; `cargo-zigbuild` and `zig` must be on your `PATH`.
+`--cross` and `--zigbuild` are mutually exclusive: if both end up enabled (from flags or config), cargo-warp exits
+with an error, and you can pass `--cross=false` or `--zigbuild=false` to override.
 
 ## Configuration
 
@@ -45,6 +50,11 @@ release = true
 [hosts.mypc]
 cross = true
 target = "aarch64-unknown-linux-gnu"
+
+[hosts.dx13]
+zigbuild = true
+# The ".2.31" suffix caps the glibc version the binary requires (cargo-zigbuild only).
+target = "aarch64-unknown-linux-gnu.2.31"
 
 [hosts."*.lab.local"]
 package = "deploy-agent"
@@ -80,4 +90,9 @@ cargo warp mypc:~/. --cross -t aarch64-unknown-linux-gnu -p foo
 Building and sending the project to a remote PC called `mypc`:
 ```bash
 cargo warp mypc:~/. -p foo
+```
+
+Building with `cargo zigbuild` for `aarch64` against glibc 2.31 and sending the `provisioner` binary to `dx13`:
+```bash
+cargo warp dx13:~/. --zigbuild -t aarch64-unknown-linux-gnu.2.31 -p provisioner
 ```
