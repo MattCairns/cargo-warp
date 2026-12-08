@@ -1,4 +1,4 @@
-self: {
+{
   config,
   lib,
   pkgs,
@@ -51,9 +51,7 @@ in {
   options.programs.cargo-warp = {
     enable = mkEnableOption "cargo-warp, a cargo subcommand to build and transfer binaries to remote hosts";
 
-    package = lib.mkPackageOption self.packages.${pkgs.stdenv.hostPlatform.system} "cargo-warp" {
-      default = "default";
-    };
+    package = lib.mkPackageOption pkgs "cargo-warp" {};
 
     settings = {
       defaults = mkOption {

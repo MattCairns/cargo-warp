@@ -117,6 +117,8 @@ module that installs `cargo-warp` and generates `~/.config/cargo-warp/config.tom
 }
 ```
 
+An overlay (`overlays.default`) is also exported, providing `pkgs.cargo-warp`.
+
 Run without installing: `nix run github:MattCairns/cargo-warp -- warp --help`.
 
 ## Examples

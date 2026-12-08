@@ -151,7 +151,18 @@
     in
     self
     // {
-      homeManagerModules.default = import ./nix/hm-module.nix self;
+      overlays.default = final: prev: {
+        cargo-warp = final.callPackage ./nix/package.nix { };
+      };
+
+      homeManagerModules.default =
+        { lib, pkgs, ... }:
+        {
+          imports = [ ./nix/hm-module.nix ];
+          programs.cargo-warp.package =
+            lib.mkDefault
+              self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        };
       homeManagerModules.cargo-warp = self.homeManagerModules.default;
     };
 }
